@@ -10,7 +10,7 @@ BUILD := build
 
 CFLAGS := --target=mipsel-none-elf -mabi=32 -mno-abicalls -fno-pic -G0 \
           -ffreestanding -fno-builtin -fno-stack-protector -fno-common \
-          -msoft-float -Os -ffunction-sections -fdata-sections -Wall -Wextra -Werror \
+          -msoft-float -Os -ffunction-sections -fdata-sections -Wall -Wextra -Werror -Wno-unknown-attributes \
           -Iinclude -DOB_VERSION='"$(VERSION)"'
 # Each function and object gets its own section, so the linker drops what
 # nothing references.
