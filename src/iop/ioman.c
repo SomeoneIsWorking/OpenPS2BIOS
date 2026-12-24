@@ -215,13 +215,43 @@ static int dev_nop(void) { return 0; }
 static int dev_unsupported(void) { return -OB_IO_EIO; }
 static int dev_readonly(void) { return -OB_IO_EROFS; }
 
-/* cdrom: read-only ISO9660 files and directories on the inserted disc. */
-struct cd_handle { int used; uint32_t lba, size, pos; };
+/* Files served by the emulator through ioman's import stubs (host.S);
+   elsewhere every call fails with ENODEV. */
+int ob_host_open(const char *name, int flags, int mode);
+int ob_host_close(int fd);
+int ob_host_read(int fd, void *ptr, int size);
+int ob_host_write(int fd, void *ptr, int size);
+int ob_host_lseek(int fd, int offset, int whence);
+int ob_host_remove(const char *name);
+int ob_host_mkdir(const char *name);
+int ob_host_rmdir(const char *name);
+int ob_host_dopen(const char *name);
+int ob_host_dclose(int fd);
+int ob_host_dread(int fd, struct ob_io_dirent *buf);
+int ob_host_getstat(const char *name, struct ob_io_stat *stat);
+#define HOST_PATH 264
+static void host_path(char out[HOST_PATH], const char *device, const char *rest) {
+    unsigned n = 0, i;
+    while (device[n]) { out[n] = device[n]; ++n; }
+    for (i = 0; rest[i] && n < HOST_PATH - 1; ++i) out[n++] = rest[i];
+    out[n] = 0;
+}
+/* Buffers by their physical address: the host side may not map KSEG aliases. */
+static void *host_buf(void *p) { return (void *)((uintptr_t)p & 0x1fffffffu); }
+
+/* cdrom: read-only ISO9660 files and directories on the inserted disc. An
+   emulator may serve a file itself, as it does host: files; host_fd is then
+   the host's fd, else -1 and the drive is read. */
+struct cd_handle { int used, host_fd; uint32_t lba, size, pos; };
 static struct cd_handle cd_handles[FILES];
 static uint8_t *cd_bounce;
 static struct cd_handle *cd_alloc(void) {
     unsigned i;
-    for (i = 0; i < FILES; ++i) if (!cd_handles[i].used) { cd_handles[i].used = 1; return &cd_handles[i]; }
+    for (i = 0; i < FILES; ++i) if (!cd_handles[i].used) {
+        cd_handles[i].used = 1;
+        cd_handles[i].host_fd = -1;
+        return &cd_handles[i];
+    }
     return 0;
 }
 static void stat_from_entry(const struct ob_iso_entry *e, struct ob_io_stat *st) {
@@ -249,12 +279,26 @@ static int cd_lookup(const char *name, struct ob_iso_entry *e) {
     struct cd_lookup_args a = {name, e};
     return ob_iop_cd_on_stack(cd_lookup_thunk, &a);
 }
+/* The path is built off the caller's stack, for the same reason. */
+static int cd_host_open(const char *name) {
+    static char path[HOST_PATH];
+    uint32_t s = lock();
+    int fd;
+    host_path(path, "cdrom0:", name);
+    fd = ob_host_open(path, OB_IO_O_RDONLY, 0);
+    unlock(s);
+    return fd;
+}
 static int cd_open(struct ob_iop_file *f, const char *name, int flags) {
     struct ob_iso_entry e;
     struct cd_handle *h;
     /* The mode is ignored: callers pass cdvdman read-speed hints in it
        (the low half and bit 30). */
     (void)flags;
+    if (!(h = cd_alloc())) return -OB_IO_EMFILE;
+    h->host_fd = cd_host_open(name);
+    if (h->host_fd >= 0) { f->privdata = h; return 0; }
+    h->used = 0;
     if (cd_lookup(name, &e)) return -OB_IO_ENOENT;
     if (e.flags & 2) return -OB_IO_EISDIR;
     if (!(h = cd_alloc())) return -OB_IO_EMFILE;
@@ -274,6 +318,7 @@ static int cd_dopen(struct ob_iop_file *f, const char *name) {
 }
 static int cd_close(struct ob_iop_file *f) {
     struct cd_handle *h = f->privdata;
+    if (h && h->host_fd >= 0) ob_host_close(h->host_fd);
     if (h) h->used = 0;
     return 0;
 }
@@ -282,6 +327,7 @@ static int cd_read(struct ob_iop_file *f, void *ptr, int size) {
     uint8_t *out = ptr;
     uint32_t left, done = 0;
     if (size < 0) return -OB_IO_EINVAL;
+    if (h->host_fd >= 0) return ob_host_read(h->host_fd, host_buf(ptr), size);
     left = h->size - h->pos;
     if ((uint32_t)size < left) left = (uint32_t)size;
     if (!cd_bounce && !(cd_bounce = ob_sysmem_alloc(OB_ALLOC_LAST, 2048, 0))) return -OB_IO_ENOMEM;
@@ -306,6 +352,7 @@ static int cd_lseek(struct ob_iop_file *f, int offset, int whence) {
     struct cd_handle *h = f->privdata;
     int64_t base = whence == OB_IO_SEEK_SET ? 0 : whence == OB_IO_SEEK_CUR ? (int64_t)h->pos :
                    whence == OB_IO_SEEK_END ? (int64_t)h->size : -1;
+    if (h->host_fd >= 0) return ob_host_lseek(h->host_fd, offset, whence);
     if (base < 0 || base + offset < 0 || base + offset > h->size) return -OB_IO_EINVAL;
     h->pos = (uint32_t)(base + offset);
     return (int)h->pos;
@@ -427,33 +474,12 @@ static struct ob_iop_device_ops tty_ops = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0 /* not an extended driver */
 };
 static struct ob_iop_device tty_device = {"tty", OB_IO_DT_CHAR, 1, "console", &tty_ops};
-/* host: files served by the emulator through ioman's import stubs (host.S);
-   elsewhere every call fails with ENODEV. privdata holds the host's fd. */
-int ob_host_open(const char *name, int flags, int mode);
-int ob_host_close(int fd);
-int ob_host_read(int fd, void *ptr, int size);
-int ob_host_write(int fd, void *ptr, int size);
-int ob_host_lseek(int fd, int offset, int whence);
-int ob_host_remove(const char *name);
-int ob_host_mkdir(const char *name);
-int ob_host_rmdir(const char *name);
-int ob_host_dopen(const char *name);
-int ob_host_dclose(int fd);
-int ob_host_dread(int fd, struct ob_io_dirent *buf);
-int ob_host_getstat(const char *name, struct ob_io_stat *stat);
-static void host_path(char out[262], const char *rest) {
-    unsigned n = 0;
-    ob_copy(out, "host:", 5);
-    while (rest[n] && n < 256) { out[5 + n] = rest[n]; ++n; }
-    out[5 + n] = 0;
-}
+/* host: files served by the emulator; privdata holds the host's fd. */
 static int host_fd(struct ob_iop_file *f) { return (int)(uintptr_t)f->privdata; }
-/* Buffers by their physical address: the host side may not map KSEG aliases. */
-static void *host_buf(void *p) { return (void *)((uintptr_t)p & 0x1fffffffu); }
 static int host_open(struct ob_iop_file *f, const char *name, int flags) {
-    char path[262];
+    char path[HOST_PATH];
     int fd;
-    host_path(path, name);
+    host_path(path, "host:", name);
     fd = ob_host_open(path, flags, 0666);
     if (fd >= 0) f->privdata = (void *)(uintptr_t)fd;
     return fd < 0 ? fd : 0;
@@ -466,18 +492,18 @@ static int host_lseek(struct ob_iop_file *f, int offset, int whence) {
 }
 #define HOST_PATH_OP(op) \
     static int host_##op(struct ob_iop_file *f, const char *name) { \
-        char path[262]; \
+        char path[HOST_PATH]; \
         (void)f; \
-        host_path(path, name); \
+        host_path(path, "host:", name); \
         return ob_host_##op(path); \
     }
 HOST_PATH_OP(remove)
 HOST_PATH_OP(mkdir)
 HOST_PATH_OP(rmdir)
 static int host_dopen(struct ob_iop_file *f, const char *name) {
-    char path[262];
+    char path[HOST_PATH];
     int fd;
-    host_path(path, name);
+    host_path(path, "host:", name);
     fd = ob_host_dopen(path);
     if (fd >= 0) f->privdata = (void *)(uintptr_t)fd;
     return fd < 0 ? fd : 0;
@@ -485,9 +511,9 @@ static int host_dopen(struct ob_iop_file *f, const char *name) {
 static int host_dclose(struct ob_iop_file *f) { return ob_host_dclose(host_fd(f)); }
 static int host_dread(struct ob_iop_file *f, struct ob_io_dirent *d) { return ob_host_dread(host_fd(f), host_buf(d)); }
 static int host_getstat(struct ob_iop_file *f, const char *name, struct ob_io_stat *st) {
-    char path[262];
+    char path[HOST_PATH];
     (void)f;
-    host_path(path, name);
+    host_path(path, "host:", name);
     return ob_host_getstat(path, host_buf(st));
 }
 static struct ob_iop_device_ops host_ops = {

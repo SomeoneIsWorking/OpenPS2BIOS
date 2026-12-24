@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MIT */
-/* host: calls go through an ioman import table, as from any IRX module, so
-   an emulator that serves host: files at ioman's import stubs (PCSX2) sees
-   them. Each entry sets -ENODEV first: where nothing serves the stub, it
-   just returns. */
+/* host: calls, and the opening of cdrom files, go through an ioman import
+   table, as from any IRX module, so an emulator that serves files at
+   ioman's import stubs (PCSX2) sees them. Each entry sets -ENODEV first:
+   where nothing serves the stub, it just returns. */
 .set noreorder
 .set noat
 
