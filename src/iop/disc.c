@@ -230,8 +230,10 @@ int ob_iop_cd_read_sectors(uint32_t lba, uint32_t count, void *dest) {
     return read_sectors(lba, count, (uint32_t)(uintptr_t)dest, &detail);
 }
 /* Small cache of filesystem sectors (volume descriptors and directories), since
-   every drive command costs a seek. Cleared when the disc changes. */
-#define FS_CACHE 4
+   every drive command costs a seek. Cleared when the disc changes. Two are
+   enough for the few lookups that reach the drive, and leave room below the
+   first heap block for the larger code of older compilers. */
+#define FS_CACHE 2
 static struct { uint32_t lba; uint32_t age; } fs_tag[FS_CACHE];
 static uint8_t fs_data[FS_CACHE][OB_ISO_SECTOR_SIZE] __attribute__((aligned(4)));
 static uint32_t fs_clock;

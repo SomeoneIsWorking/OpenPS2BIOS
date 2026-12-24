@@ -42,7 +42,7 @@ $(BUILD)/ee/%.o: src/%
 
 $(BUILD)/iop/%.o: src/%
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -march=mips1 -DOB_IOP -MMD -MP -MF $@.d -c $< -o $@
+	$(CC) $(CFLAGS) -Oz -march=mips1 -DOB_IOP -MMD -MP -MF $@.d -c $< -o $@
 
 $(BUILD)/osd/%.o: %
 	@mkdir -p $(@D)
