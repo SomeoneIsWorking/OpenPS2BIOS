@@ -36,6 +36,9 @@ OSD_OBJ := $(patsubst %,$(BUILD)/osd/%.o,$(OSD_SRC))
 .PHONY: all clean
 all: $(BUILD)/$(NAME).bin
 
+# Other flags make other code.
+$(EE_OBJ) $(IOP_OBJ) $(OSD_OBJ) $(BUILD)/reset.o: Makefile
+
 $(BUILD)/ee/%.o: src/%
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -march=mips2 -MMD -MP -MF $@.d -c $< -o $@
