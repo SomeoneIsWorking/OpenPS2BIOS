@@ -656,9 +656,29 @@ void ob_iop_cd_servers_init(void) {
     }
 }
 
+/* LOADFILE has a thread of its own, at retail's priority: threads a module
+   started finish their work before the reply (Budokai 2 binds right after the
+   load, once) and before the next module loads (Capcom vs. SNK 2's effects
+   driver resets the SPU2 while the music driver would already be playing). */
+#define LOADFILE_PRIORITY 0x58
+static uint8_t loadfile_in[RPC_BUFFER_SIZE] __attribute__((aligned(64)));
+static uint8_t loadfile_out[16] __attribute__((aligned(16)));
+static int loadfile_thread;
+static void *loadfile_server(int fno, void *buf, int size) {
+    if (size < 0) size = 0;
+    if (size > (int)RPC_BUFFER_SIZE) size = RPC_BUFFER_SIZE;
+    ob_zero(loadfile_out, sizeof(loadfile_out));
+    load_file((uint32_t)fno, buf, (uint32_t)size, loadfile_out, sizeof(loadfile_out));
+    return loadfile_out;
+}
+void ob_iop_loadfile_init(void) {
+    loadfile_thread = ob_iop_rpc_server_start((int)0x80000006u, loadfile_server, loadfile_in,
+                                              LOADFILE_PRIORITY, 0x2000);
+}
+int ob_iop_loadfile_thread(void) { return loadfile_thread; }
+
 static const struct server servers[] = {
     {0x80000003u, iop_heap},
-    {0x80000006u, load_file},
 };
 #define SERVER_COUNT (sizeof(servers) / sizeof(servers[0]))
 _Static_assert((RPC_AREA_IOP & 0x1fffffu) + SERVER_COUNT * RPC_BUFFER_SIZE <= OB_SYSMEM_HOLE_END,
@@ -775,13 +795,6 @@ void ob_iop_rpc_handle(const struct ob_rpc_request *r) {
         ob_zero((void *)REPLY_DATA_IOP, REPLY_DATA_MAX);
         bytes = servers[i].call(r->rpc_number, (const uint8_t *)(descriptor(i) | 0xa0000000u),
                                 in_size, (uint8_t *)REPLY_DATA_IOP, out_size);
-        if (servers[i].sid == 0x80000006u) {
-            /* Retail replies to LOADFILE from a priority 88 thread, so the
-               module's new threads run first. Budokai 2 binds right after the
-               load and only tries once. */
-            int old = ob_kernel_set_priority(88);
-            ob_kernel_set_priority(old);
-        }
         send_end(r, r->server, 0, REPLY_DATA_IOP, bytes);
     }
 }
@@ -812,5 +825,6 @@ void ob_iop_rpc_reset(void) {
     ob_iop_sifrpc_init();
     ob_iop_fileio_init();
     ob_iop_cd_servers_init();
+    ob_iop_loadfile_init();
     ob_iop_cdvdman_start();
 }

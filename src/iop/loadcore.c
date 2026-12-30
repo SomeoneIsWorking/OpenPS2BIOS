@@ -204,11 +204,11 @@ static int start_module(struct module *m, const char *path, const char *args, ui
     argv[argc] = 0;
     m->started = 1;
     {
-        int service = ob_kernel_current_thread() == 1;
-        int old = service ? ob_kernel_set_priority(OB_IOP_MODULE_START_PRIORITY) : 0;
+        int loadfile = ob_kernel_current_thread() == ob_iop_loadfile_thread();
+        int old = loadfile ? ob_kernel_set_priority(OB_IOP_MODULE_START_PRIORITY) : 0;
         fill_free_stack();
         result = ob_iop_call_module(m->entry, m->gp, argc, argv);
-        if (service) ob_kernel_set_priority(old);
+        if (loadfile) ob_kernel_set_priority(old);
     }
     if (modres) *modres = result;
     m->removable = (result & 3) == OB_MODULE_REMOVABLE_END;

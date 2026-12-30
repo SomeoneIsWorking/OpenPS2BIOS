@@ -119,6 +119,9 @@ uint32_t ob_iop_send_cmd(uint32_t cid, void *packet, int psize, void *src, uint3
 /* Copy EE memory to the IOP through an RPC "other data" request (waits). */
 int ob_iop_get_other_data(uint32_t ee_src, void *dest, int size);
 void ob_iop_cd_servers_init(void);
+void ob_iop_loadfile_init(void);
+/* The thread that serves LOADFILE. */
+int ob_iop_loadfile_thread(void);
 /* Serve RPC ID sid (sceSifRpcLoop semantics): func receives the request in
    buf and returns the reply data. */
 int ob_iop_rpc_server_join(int sid, void *(*func)(int fno, void *buf, int size), void *buf, int with);
